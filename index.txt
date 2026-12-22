@@ -57,6 +57,10 @@ select,input[type=number]{background:var(--panel2);border:1px solid var(--line);
 .info{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mut);white-space:nowrap;overflow:hidden}
 .info #cTitle{color:var(--ink);font-weight:600}
 .info #cText{overflow:hidden;text-overflow:ellipsis;flex:1 1 0}
+.mirbar{display:flex;gap:10px;align-items:center;justify-content:space-between;background:#13303c;border:1px solid #2d6c84;border-radius:10px;padding:6px 10px;font-size:14px}
+.mirbar span{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mirbar button{min-height:36px;background:#1d4d5e;border-color:#2d6c84;flex:none}
+.mirror .side,.mirror .strip,.mirror #kPause,.mirror #kReset,.mirror #bCases{opacity:.4;pointer-events:none}
 .info #vRhythm{color:#fff;font:600 16px/1 "Barlow Condensed";flex:none}
 .pills{display:flex;gap:4px;flex:none}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:#cfd5da}
@@ -214,6 +218,10 @@ dialog::backdrop{background:#000c}
    <span class="pill" id="pAir"><i class="dot"></i>Vía aérea</span>
    <span class="pill" id="pIv"><i class="dot"></i>Acceso venoso</span>
   </span>
+ </div>
+ <div class="mirbar" id="mirBar" hidden>
+  <span id="mirTxt">Viendo el monitor de un estudiante</span>
+  <button id="mirOut">Volver a mi monitor</button>
  </div>
  <div class="mid">
   <section class="screen" aria-label="Monitor del paciente">
@@ -516,7 +524,7 @@ function beep(f,d,v){if(!sound||!audio)return;try{const o=audio.createOscillator
 /* ---------- Bucle ---------- */
 let prev=performance.now(),acc=0,alarmAcc=0;
 function frame(now){const dt=Math.min(.1,(now-prev)/1000);prev=now;wt+=dt;
- if(S.running&&!S.ended&&!S.paused)S.clock+=dt;
+ if(S.running&&!S.ended&&!S.paused&&!mirror)S.clock+=dt;
  sched(wt+1.2);G.ev=G.ev.filter(e=>e.t>wt-SEC-1);
  for(const e of G.ev){if(e.q&&e.t>beepLast&&e.t<=wt){beepLast=e.t;if(perf())beep(600+(S.sp-85)*25,.07,.06)}}
  if(W)draw();
@@ -525,6 +533,7 @@ function frame(now){const dt=Math.min(.1,(now-prev)/1000);prev=now;wt+=dt;
  requestAnimationFrame(frame)}
 
 function tick(dt){
+ if(mirror){render();return}
  if(S.running&&!S.ended&&S.sched.length){const due=S.sched.filter(e=>S.clock>=e.at);if(due.length){S.sched=S.sched.filter(e=>S.clock<e.at);due.forEach(e=>runEv(e.k));cast(true)}if(S.mode==='prof')schedTxt()}
  if(S.mode==='prof'&&$('sh-prof').open)$('codeOut').textContent=caseCode();
  if(S.running&&!S.ended&&S.auto&&!S.paused){
@@ -968,16 +977,39 @@ $('bStu').onclick=$('bEvalP').onclick=$('tEval').onclick=()=>{if(!profOk){$('mPr
 let livePeers=[];
 let watchPeer=null;const knownPeers=new Set();
 function renderLive(){const st=livePeers;const h=st.length?st.map(p=>{const q=p.presence;const nm=esc(String(q.n||'Sin nombre').slice(0,40));
- return q.idle?`<li><b>${nm}</b> · conectado, todavía sin caso</li>`:`<li><b>${nm}</b> · ${esc(String(q.c||'').slice(0,60))}: ${esc(Number(q.pts)||0)} puntos, ${esc(Number(q.bad)||0)} errores${q.fin?' · terminó':''}${q.u?`<br><span class="note">Última acción: ${esc(String(q.u).slice(0,80))}</span>`:''}<br><button data-w="${esc(p.peer)}" style="margin-top:6px">Ver en vivo</button></li>`}).join(''):'<li>No hay estudiantes conectados ahora.</li>';
+ return q.idle?`<li><b>${nm}</b> · conectado, todavía sin caso<br><button data-m="${esc(p.peer)}" style="margin-top:6px">Ver su monitor</button></li>`:`<li><b>${nm}</b> · ${esc(String(q.c||'').slice(0,60))}: ${esc(Number(q.pts)||0)} puntos, ${esc(Number(q.bad)||0)} errores${q.fin?' · terminó':''}${q.u?`<br><span class="note">Última acción: ${esc(String(q.u).slice(0,80))}</span>`:''}<br><span class="row" style="margin:6px 0 0"><button data-m="${esc(p.peer)}">Ver su monitor</button><button data-w="${esc(p.peer)}">Resumen</button></span></li>`}).join(''):'<li>No hay estudiantes conectados ahora.</li>';
  $('evLive').innerHTML=h;$('tPeers').innerHTML=h;$('bStu').querySelector('b').textContent=st.length;if(watchPeer&&$('dlg').open)showWatch()}
+let mirror=null,mirrorSave=null;
+function startMirror(peer){const p=livePeers.find(x=>x.peer===peer);if(!p){toast('Ese estudiante ya no está conectado.','warn');return}
+ if(!mirror){try{mirrorSave=JSON.parse(JSON.stringify(S))}catch(e){mirrorSave=null}}
+ mirror=peer;closeSheets();document.body.classList.add('mirror');$('mirBar').hidden=false;applyMirror(p.presence);toast('Viendo el monitor de '+String(p.presence.n||'un estudiante').slice(0,40))}
+function stopMirror(){if(!mirror)return;mirror=null;document.body.classList.remove('mirror');$('mirBar').hidden=true;
+ if(mirrorSave){S=Object.assign(blank(),mirrorSave);if(!Array.isArray(S.hideL))S.hideL=[0,0,0,0];if(!Array.isArray(S.sched))S.sched=[];mirrorSave=null;resetGen()}
+ renderLog();render()}
+$('mirOut').onclick=stopMirror;
+function applyMirror(q){const v=q&&q.lv;const nm=String((q&&q.n)||'Estudiante').slice(0,40);
+ $('mirTxt').textContent='Viendo el monitor de '+nm+(q&&q.fin?' · terminó el caso':'');
+ if(!v){S.running=false;S.title='Monitor de '+nm;S.text='Todavía no ha empezado un caso.';S.log=[];renderLog();render();return}
+ const num=(x,a,b)=>clamp(Math.round(Number(x)||0),a,b);const rr=R[v.r]?v.r:'sinus';
+ if(S.r!==rr||S.pulse!==!!v.p||S.pace.on!==!!v.pon||S.pace.cap!==!!v.pc){S.r=rr;S.pulse=!!v.p;S.pace.on=!!v.pon;S.pace.cap=!!v.pc;resetGen()}
+ S.hr=num(v.hr,0,300);S.sbp=v.p?num(v.sbp,0,250):0;S.dbp=v.p?num(v.dbp,0,200):0;S.sp=v.p?num(v.sp,0,100):0;
+ S.cpr=!!v.cpr;S.air=['ninguna','bvm','sga','tot'].includes(v.air)?v.air:'ninguna';S.iv=v.iv?String(v.iv).slice(0,3):'';
+ S.capno=!!v.cap;S.pace.rate=num(v.pr,40,130)||70;S.hideL=Array.isArray(v.hl)?[0,1,2,3].map(i=>v.hl[i]?1:0):[0,0,0,0];
+ S.temp=v.tmp==null?36.8:clamp(Number(v.tmp)||36.8,25,42);S.rr=num(v.rr,0,60);S.clock=num(v.clk,0,999999);
+ S.running=true;S.ended=!!v.fin;S.hide=false;S.con=true;
+ S.title='Monitor de '+nm;S.text=String((q&&q.c)||'').slice(0,80);S.pts=num(q&&q.pts,-9999,9999);S.err=num(q&&q.bad,0,999);
+ const CL=['ok','warn','bad','sys'];
+ S.log=(Array.isArray(v.a)?v.a:[]).map(a=>({t:num(a&&a[1],0,99999),txt:String((a&&a[2])||'').slice(0,90),cls:CL[a&&a[0]]||'sys'}));
+ renderLog();render()}
 function showWatch(){const p=livePeers.find(x=>x.peer===watchPeer);if(!p){$('dP').textContent='El estudiante se desconectó.';return}const q=p.presence,v=q.lv||{};
  $('dT').textContent=String(q.n||'Sin nombre').slice(0,40)+' · en vivo';
  const acts=Array.isArray(v.a)?v.a.slice(0,8):[];
  $('dP').innerHTML=q.idle?'<span>Conectado, todavía sin caso.</span>':`<span>${esc(String(q.c||'').slice(0,80))} · ${esc(mmss(Number(v.clk)||0))} · ${esc(Number(q.pts)||0)} puntos, ${esc(Number(q.bad)||0)} errores</span>
  <div class="deb"><div><b style="color:var(--ecg)">${esc(v.p?(Number(v.hr)||0):'—')}</b><small>FC · ${esc(v.p?'con pulso':'sin pulso')}</small></div><div><b style="color:var(--bp)">${esc(v.p?(Number(v.sbp)||0)+'/'+(Number(v.dbp)||0):'--/--')}</b><small>PA</small></div><div><b style="color:var(--ple)">${esc(v.p?(Number(v.sp)||0):'--')}</b><small>SpO₂</small></div></div>
  <span>Ritmo: ${esc(String(v.rit||'').slice(0,60))}. RCP: ${v.cpr?'en curso':'no'}. Vía aérea: ${esc(String(v.air||'ninguna').slice(0,20))}. Acceso: ${esc(String(v.iv||'ninguno').slice(0,4))}.${v.pace?' Marcapasos: '+esc(String(v.pace).slice(0,15))+'.':''}</span>
- <ul class="log">${acts.map(a=>`<li class="${a[0]===2?'bad':a[0]===1?'warn':'ok'}"><time>${esc(String(a[1]).slice(0,6))}</time>${esc(String(a[2]).slice(0,90))}</li>`).join('')||'<li>Sin acciones todavía.</li>'}</ul>`}
-$('evLive').onclick=$('tPeers').onclick=e=>{const b=e.target.closest('button[data-w]');if(!b)return;watchPeer=b.dataset.w;closeSheets();$('dO').innerHTML='';showWatch();$('dlg').showModal()};
+ <ul class="log">${acts.map(a=>`<li class="${a[0]===2?'bad':a[0]===1?'warn':'ok'}"><time>${esc(mmss(Number(a[1])||0))}</time>${esc(String(a[2]).slice(0,90))}</li>`).join('')||'<li>Sin acciones todavía.</li>'}</ul>`}
+$('evLive').onclick=$('tPeers').onclick=e=>{const m=e.target.closest('button[data-m]');if(m){startMirror(m.dataset.m);return}
+ const b=e.target.closest('button[data-w]');if(!b)return;watchPeer=b.dataset.w;closeSheets();$('dO').innerHTML='';showWatch();$('dlg').showModal()};
 $('dlg').addEventListener('close',()=>{watchPeer=null});
 let presT=null;function schedPres(){if(presT)return;presT=setTimeout(()=>{presT=null;presence()},1000)}
 
@@ -1010,7 +1042,7 @@ function sha(t){/* SHA-256 en JavaScript puro, para no depender de crypto.subtle
    h2=g2;g2=f;f=e;e=(d+t1)|0;d=c2;c2=b2;b2=a;a=(t1+t2)|0}
   [a,b2,c2,d,e,f,g2,h2].forEach((v,i)=>h[i]=(h[i]+v)|0)}
  return h.map(v=>(v>>>0).toString(16).padStart(8,'0')).join('')}
-$('mEst').onclick=()=>{profOk=false;setMode('est');askName()};
+$('mEst').onclick=()=>{stopMirror();profOk=false;setMode('est');askName()};
 $('mProf').onclick=()=>{if(profOk){setMode('prof');return}$('pinIn').value='';$('pinErr').hidden=true;openSheet('sh-pin');$('pinIn').focus()};
 $('pinF').onsubmit=async e=>{e.preventDefault();let ok=false;try{ok=sha($('pinIn').value.trim())===PIN_H}catch(err){ok=false}
  if(ok){profOk=true;closeSheets();setMode('prof');fbClaimClass();loadHist();toast('Perfil de profesor activo','ok')}else{$('pinErr').hidden=false;$('pinIn').value='';$('pinIn').focus()}};
@@ -1020,12 +1052,12 @@ $('snd').onclick=()=>{sound=!sound;$('snd').setAttribute('aria-pressed',sound);i
 let room=null,lastCast=0;
 function payload(){const R0=v=>Math.round(+v||0);return{r:S.r,p:S.pulse,hr:R0(S.hr),sbp:R0(S.sbp),dbp:R0(S.dbp),sp:R0(S.sp),con:S.con,hide:S.hide,t:S.title,x:S.text,cause:S.cause,run:S.running,temp:Math.round(S.temp*10)/10,rr:R0(S.rr),hl:S.hideL}}
 let db=null,clsCode=null,dbUnsub=null,lastDoc='',writing=false,dirty=false;
-function castDb(){if(!db||!clsCode||S.mode!=='prof'||!profOk||!S.running)return;const d=payload(),j=JSON.stringify(d);if(j===lastDoc)return;
+function castDb(){if(mirror||!db||!clsCode||S.mode!=='prof'||!profOk||!S.running)return;const d=payload(),j=JSON.stringify(d);if(j===lastDoc)return;
  if(writing){dirty=true;return}lastDoc=j;writing=true;
  Promise.resolve().then(()=>db.doc('clases/'+clsCode).set(Object.assign({},d,{v:Date.now()}))).catch(()=>{lastDoc=''}).finally(()=>{writing=false;if(dirty){dirty=false;castDb()}})}
-function cast(force){castDb();if(!room||S.mode!=='prof'||!$('tCast').checked)return;const n=performance.now();if(!force&&n-lastCast<4000)return;lastCast=n;
+function cast(force){castDb();if(mirror||!room||S.mode!=='prof'||!$('tCast').checked)return;const n=performance.now();if(!force&&n-lastCast<4000)return;lastCast=n;
  try{room.emit('estado',{r:S.r,p:S.pulse,hr:S.hr,sbp:S.sbp,dbp:S.dbp,sp:S.sp,con:S.con,hide:S.hide,t:S.title,x:S.text,cause:S.cause,run:S.running,temp:S.temp,rr:S.rr,hl:S.hideL})}catch(e){}}
-function liveState(){return{rit:rName().slice(0,60),p:S.pulse,hr:Math.round(S.hr)||0,sbp:Math.round(S.sbp)||0,dbp:Math.round(S.dbp)||0,sp:Math.round(S.sp)||0,cpr:S.cpr,air:S.air,iv:S.iv||'',pace:S.pace.on?(S.pace.cap?'captura':'sin captura'):'',clk:Math.round(S.clock),a:S.log.slice(0,8).map(l=>[l.cls==='bad'?2:l.cls==='warn'?1:0,mmss(l.t),String(l.txt).slice(0,90)])}}
+function liveState(){const C={ok:0,warn:1,bad:2};return{r:S.r,rit:rName().slice(0,60),p:S.pulse,hr:Math.round(S.hr)||0,sbp:Math.round(S.sbp)||0,dbp:Math.round(S.dbp)||0,sp:Math.round(S.sp)||0,cpr:S.cpr,air:S.air,iv:S.iv||'',cap:S.capno,pon:S.pace.on,pc:S.pace.cap,pr:S.pace.rate,hl:S.hideL,tmp:Math.round(S.temp*10)/10,rr:Math.round(S.rr)||0,clk:Math.round(S.clock),fin:!!S.ended,a:S.log.slice(0,10).map(l=>[C[l.cls]===undefined?3:C[l.cls],Math.round(l.t),String(l.txt).slice(0,80)])}}
 function presence(){if(!room)return;try{room.presence(S.mode==='est'?Object.assign({rol:'est',n:(stName||'Sin nombre').slice(0,40),u:String(S.log[0]?.txt||'').slice(0,80),idle:!(S.running||S.ended)},S.running||S.ended?Object.assign(summary(S.ended),{lv:liveState()}):{lv:null}):{rol:S.mode,lv:null})}catch(e){}}
 function applyRemote(d,force){if(!(force||$('sFollow').checked)||S.mode!=='est'||!d||typeof d!=='object')return;
  const r=R[d.r]?d.r:null;if(!r)return;const num=(v,a,b)=>clamp(Number(v)||0,a,b);
@@ -1036,7 +1068,8 @@ function applyRemote(d,force){if(!(force||$('sFollow').checked)||S.mode!=='est'|
 function peers(ch){const list=(ch&&ch.peers)||[];livePeers=list.filter(p=>p&&!p.isMe&&p.kind!=='agent'&&p.presence&&p.presence.rol==='est');
  if(S.mode!=='prof'||!profOk){$('tPeers').innerHTML='';return}
  livePeers.forEach(p=>{if(!knownPeers.has(p.peer)){knownPeers.add(p.peer);toast(String(p.presence.n||'Un estudiante').slice(0,40)+' se conectó','ok')}});
- renderLive();livePeers.forEach(p=>{if(p.presence.fin)saveHist(p.presence,'vivo')})}
+ renderLive();livePeers.forEach(p=>{if(p.presence.fin)saveHist(p.presence,'vivo')});
+ if(mirror){const mp=livePeers.find(x=>x.peer===mirror);if(mp)applyMirror(mp.presence);else{toast('El estudiante se desconectó','warn');stopMirror()}}}
 (()=>{const A='ABCDEFGHJKMNPQRSTUVWXYZ23456789';try{clsCode=localStorage.getItem('aclsClase')}catch(e){}
  if(!clsCode||!/^[A-Z2-9]{4}$/.test(clsCode)){clsCode=Array.from({length:4},()=>A[Math.floor(Math.random()*A.length)]).join('');try{localStorage.setItem('aclsClase',clsCode)}catch(e){}}
  $('clsTop').querySelector('b').textContent=clsCode;$('clsBig').textContent=clsCode})();
@@ -1077,7 +1110,7 @@ function fbStart(){if(!fbReady()){$('tCastNote').textContent='Falta pegar la con
  firebase.auth().signInAnonymously().catch(()=>toast('No se pudo conectar con el servidor de la clase','warn'));
  firebase.auth().onAuthStateChanged(u=>{if(!u)return;fbUid=u.uid;if(profOk)fbClaimClass();presence();
   if(pendingFollow){const c=pendingFollow;pendingFollow=null;follow(c)}});
- setInterval(()=>{presence();cast(false)},5000)}
+ setInterval(()=>{presence();cast(false)},2000)}
 let pendingFollow=null;
 setTimeout(fbStart,0);
 $('tCast').onchange=()=>cast(true);
